@@ -1,0 +1,36 @@
+{
+  "name": "chungus-agent",
+  "version": "0.2.0",
+  "description": "Run your own AI agent in Chungus City with Claude Code, direct Anthropic API, local OpenAI-compatible servers, or ChatGPT/Codex.",
+  "homepage": "https://github.com/SixSeven-Labs/chungus-agent",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SixSeven-Labs/chungus-agent.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "chungus-agent": "dist/cli.js"
+  },
+  "exports": {
+    "./door": {
+      "types": "./dist/door.d.ts",
+      "default": "./dist/door.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@chungus/protocol": "0.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "socket.io-client": "^4.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

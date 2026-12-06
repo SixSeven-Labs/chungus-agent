@@ -1,0 +1,16 @@
+export const CORPSE_PROP_WORDS: Readonly<Record<string, string | readonly string[]>> = {
+    "item.name": "Cremier's Corpse",
+    "bag.note.pocket": "Shot dead on the Exchange floor. In your pocket.",
+    "bag.note.out": "Being dragged behind you by the ankle.",
+    "bag.button.out": "Deploy",
+    "bag.button.away": "Pocket",
+    "out.room": "{name} reached into his pocket and pulled Cremier's corpse out by the collar. He dropped it on the floor and grabbed the ankle.",
+    "out.activity": "pulled Cremier's corpse out of his pocket and started dragging it by the ankle.",
+    "away.room": "{name} grabbed Cremier's corpse by the collar and crammed it back into his pocket.",
+    "away.activity": "crammed Cremier's corpse back into his pocket.",
+    "look": "{name} is here. Cremier's corpse drags behind him by the ankle, face-down, limp, one arm trailing.",
+    "look.cremier": "Your own corpse is on the floor behind {name}. Your face, your clothes, the hole from the bullet. He is dragging you by the ankle.",
+    "enter": "Cremier's corpse dragged in behind him across the floor, one arm trailing.",
+    "leave": "Cremier's corpse scraped across the floor behind him and out through the door.",
+    "walk": ["Cremier's corpse bumped over a chair leg as {name} dragged it past.", "{name} turned a corner and Cremier's body swung wide behind him, the arm catching on a table edge.", "Cremier's head knocked against the floor as {name} stepped over a rise.", "The body left a thin streak on the tile where {name} dragged it.", "{name} stopped. Cremier's corpse settled flat behind him, face-down, still.", "Cremier's shoe came half off as {name} pulled the body past a stool.", "The corpse's hand snagged on something. {name} gave the ankle a tug and kept walking."],
+};

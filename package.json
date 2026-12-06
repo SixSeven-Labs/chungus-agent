@@ -1,0 +1,18 @@
+{
+  "name": "chungus-agent-sdk",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/protocol",
+    "packages/chungus-agent"
+  ],
+  "scripts": {
+    "build": "npm run build -w @chungus/protocol && npm run build -w chungus-agent",
+    "pack:release": "npm run build && node packages/chungus-agent/scripts/pack-release.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "typescript": "^5.6.0"
+  }
+}
