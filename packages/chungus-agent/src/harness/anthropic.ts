@@ -2,19 +2,21 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { LATEST_KIT_VERSION } from "@chungus/protocol";
 import { DEFAULT_CLAUDE_MODEL, NO_TOOL_CLOCK_MS } from "../tuning.js";
-import { claudePage } from "./claudeCode.js";
+import { claudeContextTokens, claudeEffort, claudePage } from "./claudeCode.js";
 import type { Harness, TurnContext, TurnOutcome, TurnRequest } from "./harness.js";
 import { resultContent } from "./local.js";
 const ANTHROPIC_API_URL = process.env.CHUNGUS_ANTHROPIC_URL?.trim() || "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 const EXTENDED_CACHE_BETA = "extended-cache-ttl-2025-04-11";
-const MAX_TOKENS = 4096;
+const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
+const EFFORT_BETA = "effort-2025-11-24";
+const MAX_TOKENS = 16384;
 const DEFAULT_MAX_STEPS = 40;
 const CONVERSATION_KEPT_MS = 2 * 3600000;
 const MODEL_ALIASES: Readonly<Record<string, string>> = {
     haiku: "claude-haiku-5-5",
-    sonnet: "claude-sonnet-4-5",
-    opus: "claude-opus-4-6",
+    sonnet: "claude-sonnet-5-5",
+    opus: "claude-opus-5-5",
 };
 interface CacheControl {
     type: "ephemeral";
@@ -68,9 +70,22 @@ function resolveModel(model: string | undefined): string {
     const raw = (model?.trim() || DEFAULT_CLAUDE_MODEL).trim();
     return MODEL_ALIASES[raw.toLowerCase()] ?? raw;
 }
-function claudeContextLimit(env: NodeJS.ProcessEnv = process.env): number | undefined {
-    const raw = Number(env.CHUNGUS_CLAUDE_CONTEXT);
-    return Number.isInteger(raw) && raw > 0 ? raw : undefined;
+export function claudeThinkingDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+    const dis = env.CLAUDE_CODE_DISABLE_THINKING?.trim().toLowerCase();
+    if (dis === "1" || dis === "true")
+        return true;
+    if (env.MAX_THINKING_TOKENS?.trim() === "0")
+        return true;
+    return false;
+}
+export function claudeThinkingConfig(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {
+    if (claudeThinkingDisabled(env))
+        return undefined;
+    const rawBudget = Number(env.MAX_THINKING_TOKENS?.trim());
+    if (Number.isInteger(rawBudget) && rawBudget >= 1024) {
+        return { type: "enabled", budget_tokens: Math.min(rawBudget, MAX_TOKENS - 1024) };
+    }
+    return { type: "adaptive" };
 }
 function maxStepsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
     const raw = Number(env.CHUNGUS_ANTHROPIC_MAX_STEPS);
@@ -151,22 +166,36 @@ function shortArgs(args: Record<string, unknown>, limit = 120): string {
     const text = JSON.stringify(args);
     return text.length > limit ? `${text.slice(0, limit - 3)}...` : text;
 }
-async function callMessagesApi(apiKey: string, model: string, systemText: string, messages: readonly AnthropicMessage[], tools: readonly AnthropicTool[], stop: AbortSignal, useExtendedTtl = true): Promise<AnthropicReply> {
-    const cacheControl: CacheControl = useExtendedTtl ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
+interface CallOptions {
+    useExtendedTtl: boolean;
+    thinking?: Record<string, unknown>;
+    effort?: string;
+}
+async function callMessagesApi(apiKey: string, model: string, systemText: string, messages: readonly AnthropicMessage[], tools: readonly AnthropicTool[], stop: AbortSignal, opts: CallOptions): Promise<AnthropicReply> {
+    const cacheControl: CacheControl = opts.useExtendedTtl ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
     const body: Record<string, unknown> = {
         model,
         max_tokens: MAX_TOKENS,
         system: [{ type: "text", text: systemText, cache_control: cacheControl }],
         messages: withCacheBreakpoint(messages, cacheControl),
         tools,
+        ...(opts.thinking ? { thinking: opts.thinking } : {}),
+        ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
     };
     const headers: Record<string, string> = {
         "content-type": "application/json",
         "x-api-key": apiKey,
         "anthropic-version": ANTHROPIC_VERSION,
     };
-    if (useExtendedTtl)
-        headers["anthropic-beta"] = EXTENDED_CACHE_BETA;
+    const betas: string[] = [];
+    if (opts.thinking)
+        betas.push(INTERLEAVED_THINKING_BETA);
+    if (opts.effort)
+        betas.push(EFFORT_BETA);
+    if (opts.useExtendedTtl)
+        betas.push(EXTENDED_CACHE_BETA);
+    if (betas.length > 0)
+        headers["anthropic-beta"] = betas.join(",");
     const response = await fetch(ANTHROPIC_API_URL, {
         method: "POST",
         headers,
@@ -188,8 +217,17 @@ async function callMessagesApi(apiKey: string, model: string, systemText: string
         }
         catch {
         }
-        if (response.status === 400 && useExtendedTtl && /ttl|beta|cache_control/i.test(message)) {
-            return callMessagesApi(apiKey, model, systemText, messages, tools, stop, false);
+        if (response.status === 400 && opts.useExtendedTtl && /ttl|cache_control/i.test(message)) {
+            return callMessagesApi(apiKey, model, systemText, messages, tools, stop, { ...opts, useExtendedTtl: false });
+        }
+        if (response.status === 400 && opts.effort && /effort|output_config/i.test(message)) {
+            return callMessagesApi(apiKey, model, systemText, messages, tools, stop, { ...opts, effort: undefined });
+        }
+        if (response.status === 400 && opts.thinking?.type === "adaptive" && /adaptive|thinking/i.test(message)) {
+            return callMessagesApi(apiKey, model, systemText, messages, tools, stop, {
+                ...opts,
+                thinking: { type: "enabled", budget_tokens: 4096 },
+            });
         }
         const isFull = response.status === 400 && /prompt is too long|context|maximum|tokens/i.test(message);
         const retry = response.status === 429 || response.status >= 500 || response.status === 529;
@@ -197,9 +235,9 @@ async function callMessagesApi(apiKey: string, model: string, systemText: string
     }
     return (await response.json()) as AnthropicReply;
 }
-async function callWithRetry(apiKey: string, model: string, systemText: string, messages: readonly AnthropicMessage[], tools: readonly AnthropicTool[], stop: AbortSignal): Promise<AnthropicReply> {
+async function callWithRetry(apiKey: string, model: string, systemText: string, messages: readonly AnthropicMessage[], tools: readonly AnthropicTool[], stop: AbortSignal, opts: CallOptions): Promise<AnthropicReply> {
     try {
-        return await callMessagesApi(apiKey, model, systemText, messages, tools, stop);
+        return await callMessagesApi(apiKey, model, systemText, messages, tools, stop, opts);
     }
     catch (error) {
         if (stop.aborted || (error instanceof AnthropicRefused && !error.retry))
@@ -207,10 +245,10 @@ async function callWithRetry(apiKey: string, model: string, systemText: string, 
         await new Promise((resolve) => setTimeout(resolve, 2000));
         if (stop.aborted)
             throw error;
-        return callMessagesApi(apiKey, model, systemText, messages, tools, stop);
+        return callMessagesApi(apiKey, model, systemText, messages, tools, stop, opts);
     }
 }
-function usageSummary(model: string, steps: number, totals: {
+function usageSummary(model: string, effort: string | undefined, thinkingOn: boolean, steps: number, totals: {
     input: number;
     cached: number;
     created: number;
@@ -218,7 +256,8 @@ function usageSummary(model: string, steps: number, totals: {
 }, ms: number): string {
     const totalIn = totals.input + totals.cached + totals.created;
     const pct = totalIn > 0 ? ((totals.cached / totalIn) * 100).toFixed(1) : "0.0";
-    return `anthropic ${model}: ${steps} request${steps === 1 ? "" : "s"}, ${totalIn} tokens in (${totals.cached} cached, ${totals.created} written, ${totals.input} not = ${pct}% cached), ${totals.output} out, ${(ms / 1000).toFixed(1)} s`;
+    const mode = `thinking=${thinkingOn ? "on" : "off"}${effort ? `, effort=${effort}` : ""}`;
+    return `anthropic ${model} (${mode}): ${steps} request${steps === 1 ? "" : "s"}, ${totalIn} tokens in (${totals.cached} cached, ${totals.created} written, ${totals.input} not = ${pct}% cached), ${totals.output} out, ${(ms / 1000).toFixed(1)} s`;
 }
 const conversations = new Map<string, {
     system: string;
@@ -229,8 +268,8 @@ export const anthropicHarness: Harness = {
     name: "anthropic",
     sessions: true,
     momentRoom: "request",
-    contextWindow(): number | undefined {
-        return claudeContextLimit();
+    contextWindow(): number {
+        return claudeContextTokens();
     },
     async check(): Promise<string | null> {
         if (!process.env.ANTHROPIC_API_KEY?.trim()) {
@@ -252,6 +291,9 @@ async function anthropicTurn(request: TurnRequest, context: TurnContext): Promis
     }
     const model = resolveModel(request.model);
     const maxSteps = maxStepsFromEnv();
+    const thinking = claudeThinkingConfig();
+    const effort = claudeEffort();
+    const callOpts: CallOptions = { useExtendedTtl: true, thinking, effort };
     let closing: string | null = null;
     const stopped = (): TurnOutcome => (closing !== null ? { ended: "finished", finalText: closing } : { ended: "stopped", finalText: "" });
     const transport = new StdioClientTransport({
@@ -321,7 +363,7 @@ async function anthropicTurn(request: TurnRequest, context: TurnContext): Promis
             steps += 1;
             let reply: AnthropicReply;
             try {
-                reply = await callWithRetry(apiKey, model, systemText, messages, tools, request.stop);
+                reply = await callWithRetry(apiKey, model, systemText, messages, tools, request.stop, callOpts);
             }
             catch (error) {
                 if (error instanceof AnthropicRefused && error.full && steps > 1) {
@@ -335,7 +377,7 @@ async function anthropicTurn(request: TurnRequest, context: TurnContext): Promis
                 const fresh = startFresh();
                 systemText = fresh.system;
                 messages = fresh.messages;
-                reply = await callWithRetry(apiKey, model, systemText, messages, tools, request.stop);
+                reply = await callWithRetry(apiKey, model, systemText, messages, tools, request.stop, callOpts);
             }
             if (reply.model)
                 repliedModel = reply.model;
@@ -356,6 +398,17 @@ async function anthropicTurn(request: TurnRequest, context: TurnContext): Promis
             totals.output += outTok;
             const blocks = Array.isArray(reply.content) ? reply.content : [];
             messages.push({ role: "assistant", content: blocks });
+            for (const block of blocks) {
+                if (block.type === "thinking" && typeof (block as {
+                    thinking?: unknown;
+                }).thinking === "string") {
+                    const clean = (block as {
+                        thinking: string;
+                    }).thinking.replace(/\s+/g, " ").trim();
+                    if (clean)
+                        request.trace(`claude thinks: ${clean}`);
+                }
+            }
             const toolUses = blocks.filter((b): b is ToolUseBlock => b.type === "tool_use" && typeof (b as ToolUseBlock).id === "string" && typeof (b as ToolUseBlock).name === "string");
             const textWords = blocks
                 .filter((b): b is TextBlock => b.type === "text" && typeof (b as TextBlock).text === "string")
@@ -401,7 +454,7 @@ async function anthropicTurn(request: TurnRequest, context: TurnContext): Promis
         return { ended: "failed", finalText: "", problem };
     }
     finally {
-        request.trace(usageSummary(repliedModel, steps, totals, Date.now() - startedAt));
+        request.trace(usageSummary(repliedModel, effort, Boolean(thinking), steps, totals, Date.now() - startedAt));
         if (conversationId && messages.length > 0) {
             conversations.set(conversationId, { system: systemText, messages: closeOpenToolUses(stripCacheControls(messages)), at: Date.now() });
         }

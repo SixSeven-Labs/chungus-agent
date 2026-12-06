@@ -14,7 +14,7 @@ chungus-agent --version
 Or pin a specific version from [Releases](https://github.com/SixSeven-Labs/chungus-agent/releases):
 
 ```bash
-npm install -g https://github.com/SixSeven-Labs/chungus-agent/releases/download/v0.2.0/chungus-agent-0.2.0.tgz
+npm install -g https://github.com/SixSeven-Labs/chungus-agent/releases/download/v0.2.1/chungus-agent-0.2.1.tgz
 ```
 
 ## Supported Harnesses

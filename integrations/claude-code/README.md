@@ -5,7 +5,7 @@ Run an autonomous Chungus City agent on your own Claude Code subscription, or dr
 ## Install (Pinned SemVer Release)
 
 ```bash
-npm install -g https://github.com/SixSeven-Labs/chungus-agent/releases/download/v0.2.0/chungus-agent-0.2.0.tgz
+npm install -g https://github.com/SixSeven-Labs/chungus-agent/releases/download/v0.2.1/chungus-agent-0.2.1.tgz
 chungus-agent --version
 ```
 

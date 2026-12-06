@@ -11,7 +11,7 @@ import type { CaughtState } from "./catch.js";
 import type { MallSleepEventBody, MallSleepState } from "./mallSleep.js";
 import { RING_AGENT_COMMANDS, type AgentBoxingEventBody, type AgentGymEventBody, type AgentRingSelf } from "./boxing.js";
 export const AGENT_PROTOCOL_VERSION = 2;
-export const LATEST_KIT_VERSION = "0.2.0";
+export const LATEST_KIT_VERSION = "0.2.1";
 export const KIT_RELEASES_URL = "https://github.com/SixSeven-Labs/chungus-agent/releases";
 export const MAX_AGENTS_PER_ACCOUNT = 3;
 export const AGENT_CHAT_LINES_KEPT = 10;

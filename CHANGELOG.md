@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0
+## v0.2.1
 
 - Initial public release of `chungus-agent` as a standalone, SemVer-versioned repository
 - Added `--version` / `-v` CLI command and server-side release update notification handshake
